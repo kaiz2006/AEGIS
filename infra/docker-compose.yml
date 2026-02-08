@@ -1,0 +1,122 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: aegis
+      POSTGRES_USER: aegis
+      POSTGRES_PASSWORD: aegis
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - aegis-net
+
+  redis:
+    image: redis:7
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '6379:6379'
+    networks:
+      - aegis-net
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+    networks:
+      - aegis-net
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports:
+      - '9092:9092'
+    networks:
+      - aegis-net
+
+  alert-engine:
+    build:
+      context: ../backend/alert-engine
+      dockerfile: ../../infra/Dockerfile.alert-engine
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: aegis
+      DB_PASSWORD: aegis
+      DB_NAME: aegis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_GROUP_ID: alert-engine
+      JWT_SECRET: 'dev-secret-change'
+    ports:
+      - '3001:3001'
+    networks:
+      - aegis-net
+
+  ai-service:
+    build:
+      context: ../ai-service
+      dockerfile: ../infra/Dockerfile.ai-service
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_FRAMES_TOPIC: video.frames
+      KAFKA_DETECTION_TOPIC: detection.events
+      AWS_ACCESS_KEY_ID: dev
+      AWS_SECRET_ACCESS_KEY: dev
+      AWS_REGION: us-east-1
+      S3_BUCKET: aegis-clips
+      CLIP_ENCRYPTION_KEY: 'dev-key-change'
+    networks:
+      - aegis-net
+
+  video-ingestion:
+    build:
+      context: ../video-ingestion
+      dockerfile: ../infra/Dockerfile.video-ingestion
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      STREAM_CONFIG: '[]'
+    networks:
+      - aegis-net
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: ../../infra/Dockerfile.frontend
+    depends_on:
+      - alert-engine
+    environment:
+      NEXT_PUBLIC_ALERT_WS_URL: 'http://localhost:3001'
+      NEXT_PUBLIC_API_URL: 'http://localhost:3001/api'
+      NODE_ENV: development
+    ports:
+      - '3000:3000'
+    networks:
+      - aegis-net
+
+networks:
+  aegis-net:
+
+volumes:
+  pgdata:
+
